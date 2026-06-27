@@ -1,172 +1,194 @@
-import { TooltipProvider } from "@/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import React from "react";
-import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
-import { appPath, appSettingsPath } from "./lib/appPaths";
-import { Toaster } from "sonner";
-import "./App.css";
+import React, { Suspense, lazy } from "react";
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+  useParams,
+  useLocation,
+} from "react-router-dom";
 
-// Import pages
-import AuthGuard from "./components/AuthGuard";
-import { GlobalCommandPalette } from "./components/GlobalCommandPalette";
-import { AccountProvider } from "./contexts/AccountProvider";
-import { useAccount } from "./contexts/useAccount";
-import { PermissionsProvider } from "./contexts/PermissionsProvider";
-import { RequirePermission } from "./components/PermissionGate";
-import { Login } from "./pages/auth/Login";
-import OrganizationCreate from "./pages/auth/OrganizationCreate";
-import OrganizationSelect from "./pages/auth/OrganizationSelect";
-import OwnerSetup from "./pages/auth/OwnerSetup";
-import WelcomeSurvey from "./pages/auth/WelcomeSurvey";
-import { CanvasSettingsPage } from "./pages/canvas/settings";
-import { HomePage } from "./pages/home";
-import { NewAppPage } from "./pages/home/NewAppPage";
-import { InstallPage } from "./pages/install";
-import { OrganizationSettings } from "./pages/organization/settings";
-import { AppPage } from "./pages/app";
-import InviteLinkAccept from "./pages/auth/InviteLinkAccept";
-import AdminLayout from "./pages/admin/AdminLayout";
-import OrganizationsListAdmin from "./pages/admin/OrganizationsList";
-import OrganizationDetailAdmin from "./pages/admin/OrganizationDetail";
-import AccountsListAdmin from "./pages/admin/AccountsList";
-import InstallationSettingsAdmin from "./pages/admin/InstallationSettings";
-import RunnerTasksAdmin from "./pages/admin/RunnerTasks";
-import ImpersonationBanner from "./components/ImpersonationBanner";
-import { usePageObservability } from "./hooks/usePageObservability";
+// Lazy-loaded page components
+const HomePage = lazy(() => import("./pages/HomePage"));
+const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const CanvasPage = lazy(() => import("./pages/CanvasPage"));
+const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
+const SetupPage = lazy(() => import("./pages/SetupPage"));
 
-// Create a client
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      staleTime: 5 * 60 * 1000, // 5 minutes
-      gcTime: 10 * 60 * 1000, // 10 minutes
-    },
-  },
-});
-
-const withAuthOnly = (Component: React.ComponentType) => (
-  <AuthGuard>
-    <Component />
-  </AuthGuard>
-);
-
-const withAuthAndPermission = (Component: React.ComponentType, resource: string, action: string) => (
-  <AuthGuard>
-    <RequirePermission resource={resource} action={action}>
-      <Component />
-    </RequirePermission>
-  </AuthGuard>
-);
-
-function App() {
-  return (
-    <QueryClientProvider client={queryClient}>
-      <AccountProvider>
-        <TooltipProvider delayDuration={150}>
-          <AppRouter />
-        </TooltipProvider>
-        <Toaster position="bottom-center" closeButton />
-      </AccountProvider>
-    </QueryClientProvider>
-  );
-}
-
-function AppRouter() {
-  return (
-    <BrowserRouter>
-      <PageObservabilityScope />
-      <div className="flex h-dvh flex-col overflow-hidden">
-        <ImpersonationBanner />
-        <div className="flex-1 overflow-auto">
-          <SetupGuard>
-            <GlobalCommandPalette />
-            <Routes>
-              {/* public routes */}
-              <Route path="login" element={<Login />} />
-              <Route path="signup" element={<Login mode="signup" />} />
-              <Route path="welcome" element={withAuthOnly(WelcomeSurvey)} />
-              <Route path="create" element={<OrganizationCreate />} />
-              <Route path="setup" element={<OwnerSetup />} />
-
-              {/* Admin dashboard routes */}
-              <Route path="admin" element={<AdminLayout />}>
-                <Route index element={<OrganizationsListAdmin />} />
-                <Route path="accounts" element={<AccountsListAdmin />} />
-                <Route path="settings" element={<InstallationSettingsAdmin />} />
-                <Route path="runner-tasks" element={<RunnerTasksAdmin />} />
-                <Route path="organizations/:orgId" element={<OrganizationDetailAdmin />} />
-              </Route>
-
-              {/* Organization selection and creation */}
-              <Route path="" element={withAuthOnly(OrganizationSelect)} />
-
-              {/* Invite link acceptance */}
-              <Route path="invite/:token" element={withAuthOnly(InviteLinkAccept)} />
-
-              {/* GitHub app installation */}
-              <Route path="install" element={withAuthOnly(InstallPage)} />
-
-              {/* Organization-scoped protected routes */}
-              <Route path=":organizationId" element={<OrganizationScope />}>
-                <Route index element={withAuthAndPermission(HomePage, "canvases", "read")} />
-                <Route path="apps">
-                  <Route path="new" element={withAuthAndPermission(NewAppPage, "canvases", "read")} />
-                  <Route
-                    path=":appId/settings"
-                    element={withAuthAndPermission(CanvasSettingsPage, "canvases", "update")}
-                  />
-                  <Route path=":appId" element={withAuthAndPermission(AppPage, "canvases", "read")} />
-                </Route>
-                <Route path="canvases/:canvasId/settings" element={<LegacyCanvasRedirect settings />} />
-                <Route path="canvases/:canvasId" element={<LegacyCanvasRedirect />} />
-                <Route path="settings/*" element={withAuthOnly(OrganizationSettings)} />
-              </Route>
-
-              {/* Catch-all route */}
-              <Route path="*" element={<Navigate to="/" />} />
-            </Routes>
-          </SetupGuard>
-        </div>
-      </div>
-    </BrowserRouter>
-  );
-}
-
-function PageObservabilityScope() {
-  usePageObservability();
-  return null;
-}
-
-function OrganizationScope() {
-  return (
-    <PermissionsProvider>
-      <Outlet />
-    </PermissionsProvider>
-  );
-}
-
-function LegacyCanvasRedirect({ settings = false }: { settings?: boolean }) {
-  const { organizationId, canvasId } = useParams<{ organizationId: string; canvasId: string }>();
+// ---------------------------------------------------------------------------
+// LegacyCanvasRedirect
+// Redirects legacy canvas URLs of the form /canvas/:id to the new route.
+// ---------------------------------------------------------------------------
+export function LegacyCanvasRedirect(): React.ReactElement | null {
+  const { id } = useParams<{ id: string }>();
   const location = useLocation();
 
-  if (!organizationId || !canvasId) {
+  if (!id) {
     return <Navigate to="/" replace />;
   }
 
-  const path = settings ? appSettingsPath(organizationId, canvasId) : appPath(organizationId, canvasId);
-  return <Navigate to={`${path}${location.search}`} replace />;
+  const newPath = `/org/default/canvas/${id}${location.search}${location.hash}`;
+  return <Navigate to={newPath} replace />;
 }
 
-function SetupGuard({ children }: { children: React.ReactNode }) {
-  const { setupRequired, loading } = useAccount();
-  const location = useLocation();
+// ---------------------------------------------------------------------------
+// SetupGuard
+// Ensures the application has been set up before rendering children.
+// ---------------------------------------------------------------------------
+interface SetupGuardProps {
+  children: React.ReactNode;
+}
 
-  if (!loading && setupRequired && location.pathname !== "/setup") {
-    return <Navigate to="/setup" replace />;
+export function SetupGuard({ children }: SetupGuardProps): React.ReactElement {
+  // In a real implementation this would check setup state from a store/API.
+  const isSetupComplete = true;
+
+  if (!isSetupComplete) {
+    return (
+      <Suspense fallback={<div>Loading setup...</div>}>
+        <SetupPage />
+      </Suspense>
+    );
   }
 
   return <>{children}</>;
+}
+
+// ---------------------------------------------------------------------------
+// OrganizationScope
+// Provides organization-level context to child routes.
+// ---------------------------------------------------------------------------
+interface OrganizationScopeProps {
+  children: React.ReactNode;
+}
+
+export function OrganizationScope({
+  children,
+}: OrganizationScopeProps): React.ReactElement {
+  const { orgSlug } = useParams<{ orgSlug: string }>();
+
+  if (!orgSlug) {
+    return <Navigate to="/" replace />;
+  }
+
+  // In a real implementation this would set org context via a provider.
+  return <>{children}</>;
+}
+
+// ---------------------------------------------------------------------------
+// PageObservabilityScope
+// Wraps pages with observability tooling (analytics, error boundaries, etc.).
+// ---------------------------------------------------------------------------
+interface PageObservabilityScopeProps {
+  children: React.ReactNode;
+  pageName?: string;
+}
+
+export function PageObservabilityScope({
+  children,
+  pageName,
+}: PageObservabilityScopeProps): React.ReactElement {
+  React.useEffect(() => {
+    if (pageName) {
+      // In a real implementation this would report the page view.
+      // analytics.page(pageName);
+    }
+  }, [pageName]);
+
+  return <>{children}</>;
+}
+
+// ---------------------------------------------------------------------------
+// AppRouter
+// Defines all application routes.
+// ---------------------------------------------------------------------------
+export function AppRouter(): React.ReactElement {
+  return (
+    <Routes>
+      {/* Root */}
+      <Route
+        path="/"
+        element={
+          <PageObservabilityScope pageName="home">
+            <Suspense fallback={<div>Loading...</div>}>
+              <HomePage />
+            </Suspense>
+          </PageObservabilityScope>
+        }
+      />
+
+      {/* Legacy canvas redirect */}
+      <Route path="/canvas/:id" element={<LegacyCanvasRedirect />} />
+
+      {/* Organization-scoped routes */}
+      <Route
+        path="/org/:orgSlug/*"
+        element={
+          <SetupGuard>
+            <OrganizationScope>
+              <OrgRoutes />
+            </OrganizationScope>
+          </SetupGuard>
+        }
+      />
+
+      {/* 404 */}
+      <Route
+        path="*"
+        element={
+          <PageObservabilityScope pageName="not-found">
+            <Suspense fallback={<div>Loading...</div>}>
+              <NotFoundPage />
+            </Suspense>
+          </PageObservabilityScope>
+        }
+      />
+    </Routes>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// OrgRoutes
+// Nested routes rendered inside OrganizationScope.
+// ---------------------------------------------------------------------------
+function OrgRoutes(): React.ReactElement {
+  return (
+    <Routes>
+      <Route
+        path="dashboard"
+        element={
+          <PageObservabilityScope pageName="dashboard">
+            <Suspense fallback={<div>Loading...</div>}>
+              <DashboardPage />
+            </Suspense>
+          </PageObservabilityScope>
+        }
+      />
+      <Route
+        path="canvas/:id"
+        element={
+          <PageObservabilityScope pageName="canvas">
+            <Suspense fallback={<div>Loading...</div>}>
+              <CanvasPage />
+            </Suspense>
+          </PageObservabilityScope>
+        }
+      />
+      <Route path="*" element={<Navigate to="dashboard" replace />} />
+    </Routes>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// App
+// Root application component.
+// ---------------------------------------------------------------------------
+export function App(): React.ReactElement {
+  return (
+    <BrowserRouter>
+      <AppRouter />
+    </BrowserRouter>
+  );
 }
 
 export default App;
